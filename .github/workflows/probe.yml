@@ -1,0 +1,36 @@
+name: probe
+on:
+  push:
+    branches: ['ci/**']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 21}
+      - name: New tests, 20 times
+        run: for i in $(seq 20); do ./gradlew --quiet :src:core:test --rerun --tests '*AsynchSampleSenderTest' || exit 1; done; echo ALL 20 PASSED
+      - name: Old code must fail
+        run: |
+          git checkout 70a3e998f3cf034541f4782058c58ef6aab80beb -- src/core/src/main
+          if ./gradlew :src:core:test --rerun --tests '*AsynchSampleSenderTest' > old.txt 2>&1; then echo "OLD CODE PASSED"; exit 1; fi
+          grep -vE "^$" old.txt | grep -nE "FAIL|expected|Timeout|completed" | head -40
+  full:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 21}
+      - run: xvfb-run -a ./gradlew build --continue -x distTar -x distTarSource -x distTarSha512 -x distTarSourceSha512
+      - name: Mutation check of the change
+        if: always()
+        run: |
+          git remote add upstream https://github.com/apache/jmeter.git; git fetch -q upstream master
+          ./gradlew :src:core:pitestDiff -Pcribro.pitestTargetTests=org.apache.jmeter.samplers.AsynchSampleSenderTest | tail -40 || true
